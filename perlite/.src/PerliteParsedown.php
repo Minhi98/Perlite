@@ -1,14 +1,12 @@
 <?php
 
 /*!
- * Perlite v1.6.4 (https://github.com/secure-77/Perlite)
+ * Perlite v1.6.5 (https://github.com/secure-77/Perlite)
  * Author: sec77 (https://secure77.de)
  * Licensed under MIT (https://github.com/secure-77/Perlite/blob/main/LICENSE)
  */
 
 namespace Perlite;
-
-use Parsedown;
 
 class PerliteParsedown extends Parsedown
 {
@@ -2456,7 +2454,7 @@ class PerliteParsedown extends Parsedown
         }
 
         $mdFile = $rootDir . $note . '.md';
-        if (!is_file($mdFile)) {
+        if (!is_file($mdFile) || !vaultReadable($mdFile)) {
             return null;
         }
         $rawNote = (string) file_get_contents($mdFile);

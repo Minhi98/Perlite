@@ -10,7 +10,7 @@
 
 use Perlite\PerliteParsedown;
 
-require_once __DIR__ . '/vendor/autoload.php';
+require_once __DIR__ . '/.src/autoload.php';
 include('helper.php');
 
 header('Content-Type: application/json; charset=utf-8');
@@ -288,7 +288,7 @@ function vaultReadFile(string $relative)
 		}
 	}
 	$full = $rootDir . $path;
-	if (!is_file($full) || filesize($full) > 20 * 1024 * 1024) {
+	if (!is_file($full) || vaultAccess($full) !== 'visible' || filesize($full) > 20 * 1024 * 1024) {
 		return null;
 	}
 	return file_get_contents($full);
@@ -469,7 +469,7 @@ function noteMarkerData(string $path, $requested, string $noteDir)
 {
 	global $rootDir;
 	$content = '';
-	if (is_file($rootDir . $path . '.md')) {
+	if (is_file($rootDir . $path . '.md') && vaultReadable($rootDir . $path . '.md')) {
 		$content = (string) file_get_contents($rootDir . $path . '.md');
 	}
 	$frontmatter = '';
@@ -518,7 +518,7 @@ function tagGroups($value)
 function noteTags(string $path)
 {
 	global $rootDir;
-	$content = is_file($rootDir . $path . '.md') ? (string) file_get_contents($rootDir . $path . '.md') : '';
+	$content = is_file($rootDir . $path . '.md') && vaultReadable($rootDir . $path . '.md') ? (string) file_get_contents($rootDir . $path . '.md') : '';
 	$tags = array();
 	$body = $content;
 	if (preg_match('/^---\s*\R(.*?)\R---\s*(\R|$)/s', $content, $m)) {
