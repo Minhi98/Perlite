@@ -292,6 +292,12 @@
     var hoveredNodeId = null;
     var hoveredNeighbours = new Set();
     var dragStartTime = 0;
+    // a press counts as a click only if the pointer stayed within this many
+    // px of where it went down (Quartz only checked the press was < 500 ms,
+    // so a quick drag opened the page when the mouse was released)
+    var CLICK_SLOP = 4;
+    var dragStartPoint = null;
+    var dragMoved = false;
     var dragging = false;
     var currentTransform = d3.zoomIdentity;
 
@@ -446,10 +452,16 @@
           var y = (evt.y - currentTransform.y) / currentTransform.k - height / 2;
           evt.subject.__dragOffset = { x: x - evt.subject.x, y: y - evt.subject.y };
           dragStartTime = Date.now();
+          dragStartPoint = { x: evt.x, y: evt.y };
+          dragMoved = false;
           dragging = true;
           setHover(evt.subject.id);
         })
         .on('drag', function (evt) {
+          if (!dragMoved && dragStartPoint
+            && Math.hypot(evt.x - dragStartPoint.x, evt.y - dragStartPoint.y) > CLICK_SLOP) {
+            dragMoved = true;
+          }
           var x = (evt.x - currentTransform.x) / currentTransform.k - width / 2;
           var y = (evt.y - currentTransform.y) / currentTransform.k - height / 2;
           evt.subject.fx = x - evt.subject.__dragOffset.x;
@@ -463,8 +475,8 @@
           var p = evt.sourceEvent ? d3.pointer(evt.sourceEvent, app.canvas) : [-1, -1];
           var under = nodeAt(p[0], p[1]);
           setHover(under ? under.id : null);
-          // a short press is a click: open the page
-          if (Date.now() - dragStartTime < 500) open(evt.subject.id, evt.sourceEvent);
+          // a short press that didn't move is a click: open the page
+          if (!dragMoved && Date.now() - dragStartTime < 500) open(evt.subject.id, evt.sourceEvent);
         });
       d3.select(app.canvas).call(drag);
     } else {
