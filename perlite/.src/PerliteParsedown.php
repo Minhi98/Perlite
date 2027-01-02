@@ -954,6 +954,64 @@ class PerliteParsedown extends Parsedown
         return parent::inlineMarkup($Excerpt);
     }
 
+    # Table cells and pipes: Parsedown splits a table's header row on every |,
+    # so [[Note\|Label]] (and [[Note|Label]]) in a header broke into two cells,
+    # and body rows split unescaped pipes inside links. Here a pipe that is
+    # escaped (\|) or inside [[...]] is hidden from the cell splitting and put
+    # back as \| afterwards (the link and embed code reads \| as the separator).
+    # Pipes inside `code` are kept too (Parsedown already did that in body rows,
+    # not in the header) and put back unchanged.
+    private const TABLE_PIPE = "\x1A";
+    private const TABLE_PIPE_CODE = "\x1B";
+
+    protected function protectTablePipes($text)
+    {
+        $text = preg_replace_callback('/`[^`\n]+`/', function ($m) {
+            return str_replace('|', self::TABLE_PIPE_CODE, $m[0]);
+        }, $text);
+        $text = str_replace('\\|', self::TABLE_PIPE, $text);
+        return preg_replace_callback('/!?\[\[[^\]\n]*\]\]/', function ($m) {
+            return str_replace('|', self::TABLE_PIPE, $m[0]);
+        }, $text);
+    }
+
+    protected function restoreTablePipes(array &$elements)
+    {
+        foreach ($elements as &$element) {
+            if (!is_array($element) || !isset($element['text'])) {
+                continue;
+            }
+            if (is_string($element['text'])) {
+                $element['text'] = str_replace(array(self::TABLE_PIPE, self::TABLE_PIPE_CODE), array('\\|', '|'), $element['text']);
+            } elseif (is_array($element['text'])) {
+                $this->restoreTablePipes($element['text']);
+            }
+        }
+    }
+
+    protected function blockTable($Line, ?array $Block = null)
+    {
+        if (isset($Block['element']['text']) && is_string($Block['element']['text'])) {
+            $Block['element']['text'] = $this->protectTablePipes($Block['element']['text']);
+        }
+        $Line['text'] = $this->protectTablePipes($Line['text']);
+        $Table = parent::blockTable($Line, $Block);
+        if (isset($Table['element']['text']) && is_array($Table['element']['text'])) {
+            $this->restoreTablePipes($Table['element']['text']);
+        }
+        return $Table;
+    }
+
+    protected function blockTableContinue($Line, array $Block)
+    {
+        $Line['text'] = $this->protectTablePipes($Line['text']);
+        $Table = parent::blockTableContinue($Line, $Block);
+        if (isset($Table['element']['text'][1]['text']) && is_array($Table['element']['text'][1]['text'])) {
+            $this->restoreTablePipes($Table['element']['text'][1]['text']);
+        }
+        return $Table;
+    }
+
     # tables sit in a box that scrolls sideways when a table is wider than the
     # page, so a wide table doesn't make the whole page scroll (Obsidian does
     # the same with its table wrapper)
@@ -1732,8 +1790,10 @@ class PerliteParsedown extends Parsedown
             $linkFile = preg_replace('#^(\.\./)+#', '', $linkFile);
         }
 
-        // use only the file name for nice links
-        if ($this->niceLinks == true) {
+        // use only the file name for nice links ([[Folder/Note]] → "Note"); a
+        // label written in the link ([[Note|Dark Hunter / Essence]]) is kept as
+        // written, slashes included, as in Obsidian
+        if ($this->niceLinks == true && !isset($parts[1])) {
             $segments = explode('/', $linkText);
             $segments = array_slice($segments, count($segments) - 1, 1);
             $linkText = $segments[0];
