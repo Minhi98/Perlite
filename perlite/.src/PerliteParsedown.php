@@ -1846,6 +1846,16 @@ class PerliteParsedown extends Parsedown
 
         $urlPath = ltrim($path . '/' . $linkFile, '/');
 
+        // a linked file (pdf, video…) is looked up like an embedded one
+        if ($openNewTab) {
+            $fileParts = explode('#', $linkFile, 2);
+            $resolved = $this->resolveVaultFile($fileParts[0]);
+            if ($resolved !== null) {
+                $urlPath = ltrim(substr($this->vaultFileUrl($resolved), strlen($this->uriPath)), '/')
+                    . (isset($fileParts[1]) ? '#' . $fileParts[1] : '');
+            }
+        }
+
         // Same-document anchor
         if (str_starts_with($raw, '#')) {
             return array(
@@ -2058,6 +2068,12 @@ class PerliteParsedown extends Parsedown
 
         $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
         $src = rtrim($this->uriPath . $this->path, '/') . '/' . $file;
+        if (in_array($ext, $this->allowedFileLinkTypes)) {
+            $resolved = $this->resolveVaultFile($file);
+            if ($resolved !== null) {
+                $src = $this->vaultFileUrl($resolved);
+            }
+        }
 
         if (str_contains($file, '#')) {
             $ext = strtolower(pathinfo(explode('#', $file)[0], PATHINFO_EXTENSION));
@@ -2133,7 +2149,8 @@ class PerliteParsedown extends Parsedown
         # "image.png#cap#right" -> file "image.png", embed src keeps the fragment
         $linkText = $file;
         $file = explode('#', $file, 2)[0];
-        $src = rtrim($this->uriPath . $this->path, '/') . '/' . $file;
+        $resolved = $this->resolveVaultFile($file);
+        $src = $resolved !== null ? $this->vaultFileUrl($resolved) : rtrim($this->uriPath . $this->path, '/') . '/' . $file;
 
         $class = 'images';
         $alt = $attrs['caption'] ?? 'image';
@@ -2392,6 +2409,72 @@ class PerliteParsedown extends Parsedown
             $out[] = $seg;
         }
         return '/' . implode('/', $out);
+    }
+
+    # a file (image, pdf, video…) a note links to, found like Obsidian does:
+    # relative to the note's folder, from the vault root, then any file whose
+    # path ends with the link (shortest path wins). So "assets/icon.png" in a
+    # note one folder below "assets" still works, as it does in Obsidian.
+    # Returns the vault path ("/Folder/file.png") or null.
+    protected function resolveVaultFile(string $file)
+    {
+        global $rootDir, $startDir;
+        $file = trim($file);
+        if ($file === '' || !isset($rootDir) || preg_match('#^([a-z][a-z0-9+.-]*:|//)#i', $file)) {
+            return null;
+        }
+        $folder = (string) substr((string) $this->path, strlen((string) $startDir));
+        foreach (array($folder . '/' . $file, '/' . $file) as $candidate) {
+            $candidate = self::normalizeVaultPath($candidate);
+            if (is_file($rootDir . $candidate) && vaultAccess($rootDir . $candidate) === 'visible') {
+                return $candidate;
+            }
+        }
+        $suffix = strtolower('/' . ltrim(self::normalizeVaultPath($file), '/'));
+        $best = null;
+        foreach (self::vaultFiles() as $f) {
+            if (substr(strtolower($f), -strlen($suffix)) === $suffix && ($best === null || strlen($f) < strlen($best))) {
+                $best = $f;
+            }
+        }
+        return $best;
+    }
+
+    # every file Perlite may serve (not in dot folders, inside the vault),
+    # listed once per request and only when a link needs the search above
+    protected static function vaultFiles()
+    {
+        global $rootDir;
+        static $files = null;
+        if ($files !== null) {
+            return $files;
+        }
+        $files = array();
+        $base = realpath($rootDir);
+        if ($base === false) {
+            return $files;
+        }
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveCallbackFilterIterator(
+                new \RecursiveDirectoryIterator($rootDir, \FilesystemIterator::SKIP_DOTS),
+                function ($entry) {
+                    return !str_starts_with($entry->getFilename(), '.');
+                }
+            )
+        );
+        foreach ($iterator as $entry) {
+            if ($entry->isFile() && vaultAccess($entry->getPathname()) === 'visible') {
+                $files[] = '/' . ltrim(str_replace('\\', '/', substr($entry->getPathname(), strlen($rootDir))), '/');
+            }
+        }
+        return $files;
+    }
+
+    # the address a vault path is served at
+    protected function vaultFileUrl(string $vaultPath)
+    {
+        global $startDir;
+        return rtrim($this->uriPath . $startDir, '/') . $vaultPath;
     }
 
     # the note a link points to: the path relative to the linking note's
